@@ -1,91 +1,133 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from math import pi
 import sympy as sp
+from math import pi
+from scipy.optimize import brentq
 
-# Параметры
-EI = 1
-L = 10
-N_basis = 3
+# -----------------------------
+# Параметры задачи
+# -----------------------------
+EI = 1.0
+L = 10.0
+N_basis = 1
 
-# Распределенная нагрузка w(x)
+# -----------------------------
+# Распределенная нагрузка
+# -----------------------------
 def w(x):
-    # пример: линейная нагрузка
-    return 1.0 + 0.5*x
-# Символьная переменная
+    return 1.0 + 0.5 * x**5
+
+# -----------------------------
+# Характеристическое уравнение
+# cosh(kL)cos(kL) + 1 = 0
+# -----------------------------
+def char_eq(k):
+    return np.cosh(k * L) * np.cos(k * L) + 1.0
+
+# -----------------------------
+# Поиск собственных чисел k_n
+# -----------------------------
+def compute_kn(n_roots):
+    ks = []
+    k_left = 1e-6
+    step = np.pi / L
+
+    while len(ks) < n_roots:
+        k_right = k_left + step
+        if char_eq(k_left) * char_eq(k_right) < 0:
+            k_root = brentq(char_eq, k_left, k_right)
+            ks.append(k_root)
+        k_left = k_right
+
+    return np.array(ks)
+
+k_vals = compute_kn(N_basis)
+print("Собственные числа k_n:", k_vals)
+
+# -----------------------------
+# Символьные переменные
+# -----------------------------
 x_sym = sp.symbols('x')
-m_sym = sp.symbols('m', integer=True)
 
+# -----------------------------
 # Символьная базисная функция
+# -----------------------------
 def N_sym(m):
-    k = (pi/2 + pi*m)/L
-    B = - (sp.cosh(k*L) + sp.cos(k*L)) / (sp.sinh(k*L) + sp.sin(k*L))
-    return sp.cosh(k*x_sym) - sp.cos(k*x_sym) + B*(sp.sinh(k*x_sym) - sp.sin(k*x_sym))
+    k = k_vals[m]
+    B = - (sp.cosh(k * L) + sp.cos(k * L)) / (sp.sinh(k * L) + sp.sin(k * L))
+    return sp.cosh(k * x_sym) - sp.cos(k * x_sym) + B * (sp.sinh(k * x_sym) - sp.sin(k * x_sym))
 
-# Преобразуем 4-ю производную к функции для численных вычислений
+# -----------------------------
+# Четвертые производные базиса
+# -----------------------------
 N_deriv4_funcs = []
 for m in range(N_basis):
-    
     N_m = N_sym(m)
     d4N_m = sp.diff(N_m, x_sym, 4)
-    # превращаем в числовую функцию
     d4N_m_func = sp.lambdify(x_sym, d4N_m, modules=['numpy'])
     N_deriv4_funcs.append(d4N_m_func)
 
-# Обычные числовые функции базиса
+# -----------------------------
+# Числовая версия базиса
+# -----------------------------
 def N_num(m, x):
-    k = (pi / 2 + pi*m) / L
-    B = - (np.cosh(k*L) + np.cos(k*L)) / (np.sinh(k*L) + np.sin(k*L))
-    return np.cosh(k*x) - np.cos(k*x) + B*(np.sinh(k*x) - np.sin(k*x))
+    k = k_vals[m]
+    B = - (np.cosh(k * L) + np.cos(k * L)) / (np.sinh(k * L) + np.sin(k * L))
+    return np.cosh(k * x) - np.cos(k * x) + B * (np.sinh(k * x) - np.sin(k * x))
 
-# Интегрирование через трапеций
-def integrate(f, a, b, n_points=300):
+# -----------------------------
+# Численное интегрирование
+# -----------------------------
+def integrate(f, a, b, n_points=400):
     x = np.linspace(a, b, n_points)
     y = f(x)
     return np.trapz(y, x)
 
-# Формируем матрицу K
+# -----------------------------
+# Матрица жесткости K
+# -----------------------------
 K = np.zeros((N_basis, N_basis))
 for l in range(N_basis):
     for m in range(N_basis):
-        integrand = lambda x: N_deriv4_funcs[m](x) * N_num(l, x)
-        K[l, m] = EI * integrate(integrand, 0, L)
+        integrand = lambda x: EI * N_deriv4_funcs[m](x) * N_num(l, x)
+        K[l, m] = integrate(integrand, 0.0, L)
 
-# Вектор правой части b с учетом нагрузки w(x)
+# -----------------------------
+# Вектор правой части b
+# -----------------------------
 b_vec = np.zeros(N_basis)
 for l in range(N_basis):
     integrand_b = lambda x: N_num(l, x) * w(x)
-    b_vec[l] = integrate(integrand_b, 0, L)
+    b_vec[l] = integrate(integrand_b, 0.0, L)
 
-# Решаем СЛАУ
+# -----------------------------
+# Решение СЛАУ
+# -----------------------------
 u = np.linalg.solve(K, b_vec)
 
-print("Матрица K:")
+print("\nМатрица K:")
 print(K)
-print("Вектор b:")
+print("\nВектор b:")
 print(b_vec)
-print("Коэффициенты u:")
+print("\nКоэффициенты u:")
 print(u)
 
+# -----------------------------
 # Приближенное решение Галеркина
-x_plot = np.linspace(0, L, 300)
+# -----------------------------
+x_plot = np.linspace(0.0, L, 400)
 solution = np.zeros_like(x_plot)
 for m in range(N_basis):
-    solution += u[m]/2 * N_num(m, x_plot)
-print(solution)
+    solution += u[m] * N_num(m, x_plot)
 
-# Аналитическое решение для равномерной нагрузки w0
-w0 = w(0)
-# u_analytical = (w0/(24*EI)) * x_plot**2 * (x_plot**2 - 4*L*x_plot + 6*L**2)
-# u_analytical = (w0/(24*EI))*x_plot**4 - (w0*L/(6*EI))*x_plot**3 + (w0*L**2/(2*EI))*x_plot**2
-
-# Построение графиков
-plt.figure(figsize=(8,5))
+# -----------------------------
+# График
+# -----------------------------
+plt.figure(figsize=(8, 5))
 plt.plot(x_plot, solution, label='Решение Галеркина', color='blue')
-# plt.plot(x_plot, u_analytical, '--', label='Аналитическое решение (w=const)', color='red')
 plt.xlabel('x')
-plt.ylabel('u(x) - прогиб')
-plt.title('Прогиб балки: Галеркин vs Аналитика')
+plt.ylabel('u(x)')
+plt.title('Прогиб консольной балки (метод Галеркина)')
 plt.legend()
 plt.grid(True)
 plt.show()

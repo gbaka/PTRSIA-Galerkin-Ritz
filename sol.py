@@ -115,7 +115,7 @@ EI = 1.0
 L = 10
 
 def w(x):
-    return 1.0 + 0.5*x   # произвольная нагрузка
+    return 1.0 + 0.5*x**5   # произвольная нагрузка
 
 beam = ExactBeamSolution(EI, L, w)
 beam.solve()
